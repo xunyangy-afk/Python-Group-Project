@@ -27,6 +27,24 @@
 .masthead-context dt { color: #c1d3ef; font-size: .85rem; }
 .masthead-context dd { margin: .22rem 0 0; font-weight: 650; font-size: 1rem; }
 
+.summary-pill, .st-key-suggested_dates_panel {
+  background: #f3f6fb; border: 1px solid var(--rule); border-radius: .8rem;
+  padding: .8rem 1rem; color: var(--ink); line-height: 1.55;
+}
+.summary-pill strong { display: block; margin-bottom: .25rem; }
+.scope-date-pill {
+  display: inline-block; border-radius: .65rem; padding: .55rem .8rem;
+  background: #edf2ff; color: var(--ink); font-weight: 650;
+}
+.stApp details[data-testid="stExpander"] {
+  background: var(--paper); border: 1px solid var(--rule); border-radius: .9rem;
+}
+.st-key-company_filters [data-testid="stHorizontalBlock"] {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(5.4rem, 1fr));
+  gap: .5rem;
+}
+.st-key-company_filters [data-testid="stColumn"] { width: auto; min-width: 0; }
+
 :is(.st-key-filter_panel,.st-key-comparison_panel,.st-key-chart_panel,.st-key-evidence_panel,.st-key-shortlist_panel)
   [data-testid="stVerticalBlockBorderWrapper"],
 :is(.st-key-filter_panel,.st-key-comparison_panel,.st-key-chart_panel,.st-key-evidence_panel,.st-key-shortlist_panel)
