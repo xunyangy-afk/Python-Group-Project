@@ -3,6 +3,7 @@ from datetime import date
 import html
 from pathlib import Path
 import re
+from types import MappingProxyType
 
 import pandas as pd
 import streamlit as st
@@ -18,9 +19,16 @@ st.set_page_config(page_title='Magnificent Seven Research Workbench', page_icon=
 st.html(Path(__file__).with_name('workbench.css'))
 
 
-@st.cache_data(show_spinner='Validating historical snapshot…')
+@st.cache_resource(show_spinner='Validating historical snapshot…', max_entries=1)
 def cached_load():
-    return load()
+    tables, metadata = load()
+    # Share the validated snapshot across reruns and sessions. Session controls
+    # live in st.session_state, separately from this read-only source data.
+    readonly_tables = MappingProxyType({
+        name: tuple(MappingProxyType(row) for row in rows)
+        for name, rows in tables.items()
+    })
+    return readonly_tables, metadata
 
 
 try:
@@ -479,36 +487,39 @@ with st.container(border=True, key='chart_panel'):
 
 # 3. Trading activity and full history stay directly below price performance.
 st.divider()
-with st.expander('Trading activity & full history', expanded=False):
-    st.radio(
-        'Volume display', ['Shares', 'Relative volume'], horizontal=True, key='volume_mode',
-        help=('Shares is the number of shares traded in a session. Relative volume divides that '
-              'session’s shares by the average of the preceding 20 observed sessions; 1× means typical volume.'),
-    )
-    volume_field = 'volume' if st.session_state.volume_mode == 'Shares' else 'relative_volume'
-    volume_title = 'Volume (shares)' if volume_field == 'volume' else 'Relative volume (×)'
-    volume_figure = figure(results, volume_field, volume_title, state['start'], state['end'], state['focus'], 300)
-    st.plotly_chart(volume_figure, key=f"volume_{price_key}_{volume_field}", width='stretch',
-                    config={'displayModeBar': False})
+trading_panel = st.expander(
+    'Trading activity & full history', key='trading_panel', on_change='rerun',
+)
+if trading_panel.open:
+    with trading_panel:
+        st.radio(
+            'Volume display', ['Shares', 'Relative volume'], horizontal=True, key='volume_mode',
+            help=('Shares is the number of shares traded in a session. Relative volume divides that '
+                  'session’s shares by the average of the preceding 20 observed sessions; 1× means typical volume.'),
+        )
+        volume_field = 'volume' if st.session_state.volume_mode == 'Shares' else 'relative_volume'
+        volume_title = 'Volume (shares)' if volume_field == 'volume' else 'Relative volume (×)'
+        volume_figure = figure(results, volume_field, volume_title, state['start'], state['end'], state['focus'], 300)
+        st.plotly_chart(volume_figure, key=f"volume_{price_key}_{volume_field}", width='stretch',
+                        config={'displayModeBar': False})
 
-    history_results = analyze(prices, state['companies'], meta['min_date'], meta['cutoff'])
-    history_figure = figure(history_results, 'normalized', 'Full-history index', meta['min_date'], meta['cutoff'],
-                            state['focus'], 280)
-    history_figure.add_vrect(x0=state['start'], x1=state['end'], fillcolor='#245A81', opacity=.12, line_width=0)
-    history_key = f"history_{'_'.join(state['companies'])}"
-    st.plotly_chart(history_figure, key=history_key,
-                    on_select=lambda key=history_key: chart_selected(key),
-                    selection_mode='box', width='stretch', config={'displayModeBar': False})
-    st.caption('Full-history indexed prices use each company’s first available observation as 100.')
-    if 'navigator' not in st.session_state:
-        sync_range_controls()
-    st.slider('Shared date navigator', min_value=date.fromisoformat(meta['min_date']),
-              max_value=date.fromisoformat(meta['cutoff']), key='navigator', format='YYYY-MM-DD',
-              on_change=lambda: change_range(*st.session_state.navigator, snap=True))
-    with st.expander('Data coverage and metric notes', expanded=False):
-        for kind, identity in meta['identity'].items():
-            st.write(f"{kind.capitalize()}: {identity['shape'][0]:,} records · {identity['first_date']} through {identity['last_date']}")
-        st.write('Interval return uses actual first and last interval prices. Daily volatility is the sample standard deviation of adjacent observed-session returns. Missing values are not replaced by zero. The historical source does not establish event causation or verified total shareholder returns.')
+        history_results = analyze(prices, state['companies'], meta['min_date'], meta['cutoff'])
+        history_figure = figure(history_results, 'normalized', 'Full-history index', meta['min_date'], meta['cutoff'],
+                                state['focus'], 280)
+        history_figure.add_vrect(x0=state['start'], x1=state['end'], fillcolor='#245A81', opacity=.12, line_width=0)
+        history_key = f"history_{'_'.join(state['companies'])}"
+        st.plotly_chart(history_figure, key=history_key,
+                        on_select=lambda key=history_key: chart_selected(key),
+                        selection_mode='box', width='stretch', config={'displayModeBar': False})
+        st.caption('Full-history indexed prices use each company’s first available observation as 100.')
+        st.session_state.setdefault('navigator', (date.fromisoformat(state['start']), date.fromisoformat(state['end'])))
+        st.slider('Shared date navigator', min_value=date.fromisoformat(meta['min_date']),
+                  max_value=date.fromisoformat(meta['cutoff']), key='navigator', format='YYYY-MM-DD',
+                  on_change=lambda: change_range(*st.session_state.navigator, snap=True))
+        with st.expander('Data coverage and metric notes', expanded=False):
+            for kind, identity in meta['identity'].items():
+                st.write(f"{kind.capitalize()}: {identity['shape'][0]:,} records · {identity['first_date']} through {identity['last_date']}")
+            st.write('Interval return uses actual first and last interval prices. Daily volatility is the sample standard deviation of adjacent observed-session returns. Missing values are not replaced by zero. The historical source does not establish event causation or verified total shareholder returns.')
 
 # 4. Event evidence follows trading activity and full history.
 with st.container(border=True, key='evidence_panel'):
