@@ -209,8 +209,8 @@ st.html(f"""
     <p class="masthead-description">Compare performance, read company disclosures, and choose up to two stocks for deeper research.</p>
   </div>
   <dl class="masthead-context">
-    <div><dt>Research period</dt><dd>{display_date(state['start'])} – {display_date(state['end'])}</dd></div>
-    <div><dt>Historical data through</dt><dd>{display_date(meta['cutoff'])}</dd></div>
+    <div><dt>Selected date range</dt><dd>{display_date(state['start'])} – {display_date(state['end'])}</dd></div>
+    <div><dt>Full price data coverage</dt><dd>{display_date(meta['min_date'])} – {display_date(meta['cutoff'])}</dd></div>
   </dl>
 </section>
 """)
