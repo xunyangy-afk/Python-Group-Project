@@ -2,6 +2,19 @@
 import re
 
 
+def source_preview(text, limit=240):
+    """Preview the opening paragraph without cutting words or showing stray bullets."""
+    if not text or not text.strip():
+        return ''
+    opening, *remaining = re.split(r'\r?\n', text.strip(), maxsplit=1)
+    opening = opening.strip()
+    if len(opening) > limit:
+        # Include only words that fit entirely before the limit.
+        ends = [match.end() for match in re.finditer(r'\S+', opening) if match.end() <= limit]
+        return opening[:ends[-1]] + '…' if ends else '…'
+    return opening + ('…' if remaining and remaining[0].strip() else '')
+
+
 def news_sections(text):
     """Slice the original digest at short standalone headings, without summarizing.
 

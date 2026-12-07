@@ -1,27 +1,18 @@
 """Magnificent Seven Research Workbench. Run: streamlit run app.py."""
 from datetime import date
 import html
+from pathlib import Path
 import pandas as pd
 import streamlit as st
 from dashboard_analysis import SYMBOLS, analyze
 from dashboard_data import load
-from dashboard_charts import COLORS, figure
+from dashboard_charts import figure
+from dashboard_evidence import focus_filing_date, news_sections, source_preview
 from dashboard_state import (METRICS, initial_state, set_range, set_companies, reconcile_focus,
                              query_events, sorted_metrics, add_candidate, export_csv)
 
 st.set_page_config(page_title='Magnificent Seven Research Workbench', page_icon='📊', layout='wide')
-st.markdown('''<style>
-.stApp {background:#F5F7FA;color:#18252D;font-family:system-ui,sans-serif}
-.block-container {max-width:1440px;padding:2rem 24px 3rem}
-h1 {font-size:30px!important;letter-spacing:-.8px} h2,h3 {font-size:18px!important}
-[data-testid="stVerticalBlockBorderWrapper"] {background:white;border-radius:10px}
-.st-key-filter_panel,.st-key-comparison_panel,.st-key-chart_panel,.st-key-evidence_panel,.st-key-shortlist_panel {background:white;border-radius:10px}
-[data-testid="stCaptionContainer"] {color:#536171;font-size:12px}
-.source-text {white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.65;user-select:text}
-button:focus-visible,input:focus-visible {outline:3px solid #245A81!important;outline-offset:2px}
-@media(max-width:900px){[data-testid="stHorizontalBlock"]:has(.workspace-marker){flex-direction:column}}
-@media(max-width:600px){.block-container{padding:1.2rem 14px} h1{font-size:26px!important}}
-</style>''', unsafe_allow_html=True)
+st.html(Path(__file__).with_name('workbench.css'))
 
 
 @st.cache_data(show_spinner='Validating historical snapshot…')
@@ -106,8 +97,45 @@ def add_to_shortlist(symbol, metrics):
         st.session_state.notice = str(error)
 
 
-def source_text(text):
-    st.markdown(f'<div class="source-text">{html.escape(text or "No excerpt supplied")}</div>', unsafe_allow_html=True)
+def source_disclosure(record, kind, context):
+    def escaped_excerpt(text):
+        return html.escape(text or 'No excerpt supplied')
+
+    if kind == 'news':
+        text = record['highlights']
+        title = 'News digest'
+        body = f'<div class="source-text">{escaped_excerpt(text)}</div>'
+        sections = news_sections(text)
+        if len(sections) > 1:
+            cards = ''.join(
+                f'<details><summary>{html.escape(heading)}</summary>'
+                f'<div class="source-text">{escaped_excerpt(excerpt)}</div></details>'
+                for heading, excerpt in sections
+            )
+            body = (
+                f'<details class="news-sections"><summary><span class="source-expand">Browse by section</span>'
+                f'<span class="source-collapse">Show full original text</span></summary>{cards}</details>'
+                f'<div class="news-original">{body}</div>'
+            )
+    else:
+        text = record['mda_content'] or record['risk_content']
+        title = f"{record['document_type']} filing"
+        body = (
+            f'<details open><summary>MD&amp;A excerpt</summary><div class="source-text">{escaped_excerpt(record["mda_content"])}</div></details>'
+            f'<details><summary>Risk excerpt</summary><div class="source-text">{escaped_excerpt(record["risk_content"])}</div></details>'
+        )
+    preview = escaped_excerpt(source_preview(text))
+    with st.container(key=f'disclosure_{context}_{record["id"]}'):
+        st.html(
+            f'<details class="source-disclosure"><summary>'
+            f'<span class="source-disclosure-title">{html.escape(title)}</span>'
+            '<span class="source-disclosure-action"><span class="source-expand">Expand</span>'
+            '<span class="source-collapse">Collapse</span></span>'
+            f'<span class="source-disclosure-preview source-text">{preview}</span>'
+            '</summary>'
+            f'<div class="source-disclosure-body" tabindex="0" role="region" aria-label="Full text">{body}</div>'
+            '</details>'
+        )
 
 
 def choose_event(key, records):
@@ -116,7 +144,31 @@ def choose_event(key, records):
     st.session_state.focus_date_input = date.fromisoformat(selected['date'])
 
 
+def open_filing_date(day):
+    focus_filing_date(state, day)
+    st.session_state.focus_date_input = date.fromisoformat(day)
+    st.session_state.event_scope = 'Selected date'
+    st.session_state.evidence_tabs = 'Filings'
+
+
 def event_reader(kind):
+    filing_dates = []
+    if kind == 'filings':
+        interval_filings = query_events(tables[kind], state['focus'], state['start'], state['end'])
+        filing_dates = list(dict.fromkeys(record['date'] for record in interval_filings))
+        st.caption('Selected date matches the original filing date. Most trading days have no filing.')
+        if filing_dates:
+            picker_key = f"filing_date_{state['focus']}_{state['start']}_{state['end']}"
+
+            def jump_to_filing():
+                day = st.session_state[picker_key]
+                if day:
+                    open_filing_date(day)
+                    st.session_state[picker_key] = None
+
+            st.selectbox('Jump to a filing date', [None, *filing_dates],
+                         format_func=lambda day: day or 'Choose an available filing date',
+                         key=picker_key, on_change=jump_to_filing)
     first, last = (state['focus_date'], state['focus_date']) if state['scope'] == 'Selected date' else (state['start'], state['end'])
     matches = query_events(tables[kind], state['focus'], first, last)
     noun = 'news digest' if kind == 'news' else 'filing excerpt'
@@ -126,6 +178,12 @@ def event_reader(kind):
     if not matches:
         scope = 'date' if state['scope'] == 'Selected date' else 'interval'
         st.info(f'No {noun} for this company and {scope}')
+        if kind == 'filings':
+            if filing_dates:
+                st.button(f'Open latest filing · {filing_dates[0]}', on_click=open_filing_date,
+                          args=(filing_dates[0],))
+            else:
+                st.caption('Widen the research interval to look for other filing dates.')
         return
     context = f"event_{kind}_{state['focus']}_{state['scope']}_{first}_{last}"
     by_id = {r['id']: r for r in matches}
@@ -136,22 +194,26 @@ def event_reader(kind):
     st.caption(f"{record['symbol']} · {record['date']} · ID {record['id']} · Source row {record['_source_row']}")
     flags = [k.removeprefix('flag_').replace('_', ' ').capitalize() for k, v in record.items() if k.startswith('flag_') and v and k != 'flag_timing_unverified']
     st.caption('Review cues: ' + (', '.join(flags) if flags else 'No additional active flags'))
-    text = record.get('highlights') if kind == 'news' else record.get('mda_content')
-    st.caption('Preview')
-    source_text((text or '')[:240] + ('…' if text and len(text) > 240 else ''))
-    with st.container(height=420, border=True):
-        if kind == 'news':
-            source_text(record['highlights'])
-        else:
-            st.markdown(f"**{record['document_type']} · MD&A excerpt**")
-            source_text(record['mda_content'])
-            st.markdown('**Risk excerpt**')
-            source_text(record['risk_content'])
+    source_disclosure(record, kind, context)
 
 
-st.title('Magnificent Seven Research Workbench')
-st.write('Compare historical price performance, trading activity, and company disclosures to choose one or two stocks for deeper research.')
-st.caption(f"HISTORICAL SNAPSHOT · Price cutoff {meta['cutoff']} · TheFinAI/Herculean · {meta['snapshot']}")
+def display_date(day):
+    return date.fromisoformat(day).strftime('%b %d, %Y').replace(' 0', ' ')
+
+
+st.html(f"""
+<section class="research-masthead" aria-labelledby="workbench-title">
+  <div class="masthead-intro">
+    <p class="masthead-label">Equity research</p>
+    <h1 id="workbench-title">Magnificent Seven<br class="masthead-break"> Research Workbench</h1>
+    <p class="masthead-description">Compare performance, read company disclosures, and choose up to two stocks for deeper research.</p>
+  </div>
+  <dl class="masthead-context">
+    <div><dt>Research period</dt><dd>{display_date(state['start'])} – {display_date(state['end'])}</dd></div>
+    <div><dt>Historical data through</dt><dd>{display_date(meta['cutoff'])}</dd></div>
+  </dl>
+</section>
+""")
 
 if 'start_input' not in st.session_state:
     sync_range_controls()
@@ -160,14 +222,15 @@ for symbol in SYMBOLS:
 st.session_state.setdefault('focus_company', state['focus'])
 
 with st.container(border=True, key='filter_panel'):
-    st.subheader('Research interval')
-    for col, symbol in zip(st.columns(7), SYMBOLS):
-        col.checkbox(symbol, key=f'company_{symbol}', on_change=companies_changed, args=(symbol,))
-    with st.form('date_range'):
-        a, b, c = st.columns([2, 2, 1])
+    st.subheader('Research filters')
+    with st.container(key='company_filters'):
+        for col, symbol in zip(st.columns(7), SYMBOLS):
+            col.checkbox(symbol, key=f'company_{symbol}', on_change=companies_changed, args=(symbol,))
+    with st.form('date_range', border=False):
+        a, b, c = st.columns([2, 2, 1], vertical_alignment='bottom')
         a.date_input('Start date', key='start_input')
         b.date_input('End date', key='end_input')
-        c.form_submit_button('Apply range', on_click=lambda: change_range(st.session_state.start_input, st.session_state.end_input), width='stretch')
+        c.form_submit_button('Apply dates', on_click=lambda: change_range(st.session_state.start_input, st.session_state.end_input), width='stretch', type='primary')
     a, b, c, d = st.columns([2, 2, 2, 1])
     a.radio('Price display', ['Indexed to 100', 'Source units'], horizontal=True, key='price_mode')
     b.radio('Volume display', ['Shares', 'Relative volume'], horizontal=True, key='volume_mode')
@@ -176,23 +239,22 @@ with st.container(border=True, key='filter_panel'):
 
 if st.session_state.get('notice'):
     st.info(st.session_state.notice)
-st.caption(f"Selected historical period: {state['start']} through {state['end']} (inclusive)")
 results = analyze(prices, state['companies'], state['start'], state['end'])
 ordered = sorted_metrics(results, METRICS[st.session_state.sort_metric], st.session_state.sort_direction == 'Descending')
 
 with st.container(border=True, key='comparison_panel'):
     st.subheader('Company comparison')
-    st.caption('Select a row to focus its evidence. Sort with the controls above; values are unrounded for sorting. Volatility is daily and unannualized.')
+    st.caption('Select a company to read its evidence. Volatility is daily and unannualized.')
     table = pd.DataFrame([dict(Company=r['symbol'], **{
         'Interval return': r['period_return'] * 100 if r['period_return'] is not None else None,
         'Daily volatility': r['daily_volatility'] * 100 if r['daily_volatility'] is not None else None,
         'Average daily volume': r['average_daily_volume'],
         'Maximum drawdown': r['max_drawdown'] * 100 if r['max_drawdown'] is not None else None,
-        'Observations': r['n_prices'], 'Research action': 'Add using controls below',
+        'Observations': r['n_prices'],
     }) for r in ordered])
     styled = table.style.format({'Interval return': '{:+.2f}%', 'Daily volatility': '{:.2f}%',
                                 'Average daily volume': '{:,.0f}', 'Maximum drawdown': '{:.2f}%'}, na_rep='N/A')
-    styled = styled.map(lambda s: f'color:{COLORS[s]};font-weight:600', subset=['Company'])
+    styled = styled.map(lambda s: 'font-weight:700', subset=['Company'])
     table_key = 'comparison_' + '_'.join(r['symbol'] for r in ordered)
 
     def table_selected():
@@ -200,10 +262,10 @@ with st.container(border=True, key='comparison_panel'):
         if rows:
             focus_company(ordered[rows[0]]['symbol'])
 
-    st.dataframe(styled, hide_index=True, width='stretch', height=284,
+    st.dataframe(styled, hide_index=True, width='stretch', height=40 + 34 * len(ordered), row_height=34,
                  key=table_key, on_select=table_selected, selection_mode='single-row',
                  column_config={'Company': st.column_config.TextColumn(pinned=True)})
-    a, b = st.columns([3, 1])
+    a, b = st.columns([3, 1], vertical_alignment='bottom')
     candidate = a.selectbox('Company to add', state['companies'], key='candidate')
     b.button('Add to shortlist', on_click=add_to_shortlist, args=(candidate, results), width='stretch')
     with st.expander('Observation coverage and valid return counts'):
@@ -211,10 +273,9 @@ with st.container(border=True, key='comparison_panel'):
 
 left, right = st.columns([2, 1], gap='large')
 with left:
-    st.markdown('<span class="workspace-marker"></span>', unsafe_allow_html=True)
     with st.container(border=True, key='chart_panel'):
         st.subheader('Price performance & trading activity')
-        st.caption('Drag a horizontal box to apply a shared research interval; select a point to read its evidence. Company checkboxes control both charts.')
+        st.caption('Drag across a chart to select dates. Use the filters to set an exact interval.')
         if not any(r['n_prices'] for r in results):
             st.info('No observed prices in this interval. Matching event records remain available.')
         price_field = 'normalized' if st.session_state.price_mode == 'Indexed to 100' else 'adj_close'
@@ -224,6 +285,7 @@ with left:
                 ('volume' if st.session_state.volume_mode == 'Shares' else 'relative_volume', 'Volume (shares)' if st.session_state.volume_mode == 'Shares' else 'Relative volume (×)', 240, 'volume')]:
             key = f'{name}_{revision}_{field}'
             chart = figure(results, field, title, state['start'], state['end'], state['focus'], height)
+            st.markdown(f"**{'Adjusted price' if name == 'price' else 'Trading volume'}**")
             st.plotly_chart(chart, key=key, on_select=lambda k=key: chart_selected(k), selection_mode=['points', 'box'], width='stretch', config={'displayModeBar': False})
         st.caption('Relative volume uses exactly the preceding 20 observed volumes, excludes today, and retains full-history lookback. Unavailable values are gaps.')
         st.markdown('**Full-history overview · base 100 at each company’s first full-history observation**')
@@ -236,14 +298,13 @@ with left:
         st.button('Full history', on_click=change_range, args=(meta['min_date'], meta['cutoff']))
 
 with right:
-    st.markdown('<span class="workspace-marker"></span>', unsafe_allow_html=True)
     with st.container(border=True, key='evidence_panel'):
         st.subheader('Event evidence')
         st.selectbox('Focus company', state['companies'], key='focus_company', on_change=focus_company)
         st.date_input('Focus date', min_value=date.fromisoformat(state['start']), max_value=date.fromisoformat(state['end']), key='focus_date_input', on_change=lambda: state.update(focus_date=str(st.session_state.focus_date_input)))
         st.radio('Event scope', ['Selected date', 'Selected interval'], horizontal=True, key='event_scope', on_change=lambda: state.update(scope=st.session_state.event_scope))
         st.caption(f"{state['focus']} · Focused date {state['focus_date']}")
-        news_tab, filing_tab = st.tabs(['News', 'Filings'])
+        news_tab, filing_tab = st.tabs(['News', 'Filings'], key='evidence_tabs', on_change='rerun')
         with news_tab:
             event_reader('news')
         with filing_tab:
