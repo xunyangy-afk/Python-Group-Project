@@ -17,7 +17,8 @@ def figure(results, field, title, start, end, focus, height=340, overview=False)
         original_format = ',.0f' if original == 'volume' else '.2f'
         fig.add_trace(go.Scatter(
             x=dates, y=[by_date.get(d, {}).get(field) for d in dates],
-            name=result['symbol'], mode='lines', connectgaps=False, customdata=custom,
+            name=result['symbol'], mode='lines+markers', connectgaps=False, customdata=custom,
+            marker=dict(size=4, color=COLORS[result['symbol']]),
             line=dict(color=COLORS[result['symbol']], width=3 if result['symbol'] == focus else 1.8, dash='solid'),
             hovertemplate=f"%{{customdata[0]}} · %{{x}}<br>{title}: %{{y:{number_format}}}{suffix}<br>Original {original}: %{{customdata[2]:{original_format}}}<extra></extra>",
         ))

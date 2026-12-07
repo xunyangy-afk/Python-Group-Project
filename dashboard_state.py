@@ -69,18 +69,24 @@ def spreadsheet_safe(text):
     return "'" + text if text.startswith(('\t', '\r', '\n')) or stripped.startswith(('=', '+', '-', '@')) else text
 
 
-def export_csv(candidates):
-    if not 1 <= len(candidates) <= 2 or any(not r['reason'].strip() for r in candidates):
-        raise ValueError('Add one or two companies and a non-whitespace research reason for each before exporting.')
+def export_csv(candidates, include_reason=True):
+    if not 1 <= len(candidates) <= 2:
+        raise ValueError('Add one or two companies before exporting.')
+    if include_reason and any(not r['reason'].strip() for r in candidates):
+        raise ValueError('Add a non-whitespace research reason for each company before exporting.')
+    columns = CSV_COLUMNS if include_reason else [column for column in CSV_COLUMNS if column != 'reason']
     output = io.StringIO(newline='')
-    writer = csv.DictWriter(output, fieldnames=CSV_COLUMNS)
+    writer = csv.DictWriter(output, fieldnames=columns)
     writer.writeheader()
     for candidate in candidates:
-        row = {k: candidate.get(k) for k in CSV_COLUMNS}
+        row = {k: candidate.get(k) for k in columns}
         for target, source in [('period_return_pct', 'period_return'), ('daily_volatility_pct', 'daily_volatility'), ('max_drawdown_pct', 'max_drawdown')]:
             row[target] = candidate[source] * 100 if candidate[source] is not None else None
         row['average_daily_volume_shares'] = candidate['average_daily_volume']
-        for field in ['symbol', 'range_start', 'range_end', 'first_observation_date', 'last_observation_date', 'data_as_of', 'reason']:
+        text_fields = ['symbol', 'range_start', 'range_end', 'first_observation_date', 'last_observation_date', 'data_as_of']
+        if include_reason:
+            text_fields.append('reason')
+        for field in text_fields:
             if isinstance(row[field], str):
                 row[field] = spreadsheet_safe(row[field])
         writer.writerow(row)
