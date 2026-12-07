@@ -92,9 +92,9 @@ def chart_selected(key):
 def add_to_shortlist(symbol, metrics):
     try:
         add_candidate(state, next(r for r in metrics if r['symbol'] == symbol), meta['cutoff'])
-        st.session_state.notice = f'{symbol} saved with a frozen research snapshot.'
+        st.session_state.shortlist_notice = f'{symbol} added. Enter a research reason below.'
     except ValueError as error:
-        st.session_state.notice = str(error)
+        st.session_state.shortlist_notice = str(error)
 
 
 def source_disclosure(record, kind, context):
@@ -244,7 +244,8 @@ ordered = sorted_metrics(results, METRICS[st.session_state.sort_metric], st.sess
 
 with st.container(border=True, key='comparison_panel'):
     st.subheader('Company comparison')
-    st.caption('Select a company to read its evidence. Volatility is daily and unannualized.')
+    st.markdown(f"Select a row to update [Event evidence](#event-evidence). Showing evidence for **{state['focus']}**.")
+    st.caption('Volatility is daily and unannualized.')
     table = pd.DataFrame([dict(Company=r['symbol'], **{
         'Interval return': r['period_return'] * 100 if r['period_return'] is not None else None,
         'Daily volatility': r['daily_volatility'] * 100 if r['daily_volatility'] is not None else None,
@@ -265,11 +266,14 @@ with st.container(border=True, key='comparison_panel'):
     st.dataframe(styled, hide_index=True, width='stretch', height=40 + 34 * len(ordered), row_height=34,
                  key=table_key, on_select=table_selected, selection_mode='single-row',
                  column_config={'Company': st.column_config.TextColumn(pinned=True)})
-    a, b = st.columns([3, 1], vertical_alignment='bottom')
-    candidate = a.selectbox('Company to add', state['companies'], key='candidate')
-    b.button('Add to shortlist', on_click=add_to_shortlist, args=(candidate, results), width='stretch')
     with st.expander('Observation coverage and valid return counts'):
-        st.dataframe(pd.DataFrame([{k: r[k] for k in ['symbol', 'range_start', 'range_end', 'first_observation_date', 'last_observation_date', 'n_prices', 'n_returns']} for r in ordered]), hide_index=True, width='stretch')
+        coverage_labels = {
+            'symbol': 'Company', 'range_start': 'Selected start', 'range_end': 'Selected end',
+            'first_observation_date': 'First price date', 'last_observation_date': 'Last price date',
+            'n_prices': 'Price observations', 'n_returns': 'Valid daily returns',
+        }
+        coverage = [{label: row[key] for key, label in coverage_labels.items()} for row in ordered]
+        st.dataframe(pd.DataFrame(coverage), hide_index=True, width='stretch')
 
 left, right = st.columns([2, 1], gap='large')
 with left:
@@ -299,7 +303,7 @@ with left:
 
 with right:
     with st.container(border=True, key='evidence_panel'):
-        st.subheader('Event evidence')
+        st.subheader('Event evidence', anchor='event-evidence')
         st.selectbox('Focus company', state['companies'], key='focus_company', on_change=focus_company)
         st.date_input('Focus date', min_value=date.fromisoformat(state['start']), max_value=date.fromisoformat(state['end']), key='focus_date_input', on_change=lambda: state.update(focus_date=str(st.session_state.focus_date_input)))
         st.radio('Event scope', ['Selected date', 'Selected interval'], horizontal=True, key='event_scope', on_change=lambda: state.update(scope=st.session_state.event_scope))
@@ -312,9 +316,15 @@ with right:
 
 with st.container(border=True, key='shortlist_panel'):
     st.subheader('Research shortlist')
-    st.caption('Choose up to two research candidates. Snapshots stay frozen when filters change. Browser reload or a new session clears the shortlist; export CSV to save it.')
-    if not state['shortlist']:
-        st.info('No research candidates saved. Add a company from the comparison controls, then write a reason.')
+    st.caption('Add up to two companies, write a reason for each, then export your shortlist. Each entry keeps the date range and results from when you added it. Reloading clears the list.')
+    saved_symbols = {item['symbol'] for item in state['shortlist']}
+    available = [symbol for symbol in state['companies'] if symbol not in saved_symbols]
+    if len(saved_symbols) < 2 and available:
+        a, b = st.columns([3, 1], vertical_alignment='bottom')
+        candidate = a.selectbox('Company to add', available, key='candidate')
+        b.button('Add to shortlist', on_click=add_to_shortlist, args=(candidate, results), width='stretch')
+    if st.session_state.get('shortlist_notice'):
+        st.info(st.session_state.shortlist_notice)
     for snapshot in state['shortlist']:
         symbol = snapshot['symbol']
         st.markdown(f"**{symbol} · {snapshot['range_start']} through {snapshot['range_end']}**")
@@ -327,11 +337,12 @@ with st.container(border=True, key='shortlist_panel'):
         def remove_candidate(s=symbol):
             state['shortlist'] = [r for r in state['shortlist'] if r['symbol'] != s]
             st.session_state.pop(f'reason_{s}', None)
+            st.session_state.shortlist_notice = f'{s} removed from the shortlist.'
         st.button(f'Remove {symbol}', on_click=remove_candidate, key=f'remove_{symbol}')
     can_export = bool(state['shortlist']) and all(r['reason'].strip() for r in state['shortlist'])
     st.download_button('Export research shortlist CSV', data=export_csv(state['shortlist']) if can_export else b'',
                        file_name='mag7_research_shortlist.csv', mime='text/csv', disabled=not can_export,
-                       on_click=lambda: st.session_state.update(notice='CSV download prepared. Save the file to preserve your shortlist.'))
+                       on_click=lambda: st.session_state.update(shortlist_notice='CSV download prepared.'))
     if not can_export:
         st.caption('Export requires one or two candidates and a non-whitespace reason for each.')
 
