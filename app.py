@@ -481,7 +481,7 @@ with st.container(border=True, key='chart_panel'):
                         on_select=lambda key=price_key: chart_selected(key),
                         selection_mode=['points', 'box'], width='stretch',
                         config={'displayModeBar': False})
-        st.caption('Click a point to focus its company and date in Event evidence. Drag across dates to change the shared interval.')
+        st.caption('Drag across dates to change the shared interval.')
     else:
         st.info('No observed prices in this period.')
 
